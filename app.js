@@ -3,7 +3,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '1.4.0';
+  const APP_VERSION = '1.5.0';
 
   /* Data usaha bawaan. Bisa diubah di menu Pengaturan; tombol "Kembalikan data bawaan" memakai nilai ini. */
   const DEFAULTS = Object.freeze({
@@ -284,7 +284,7 @@
 
   function statusPill(inv) {
     if (inv.status === 'paid') return `<span class="pill ok">${icon('check', 13)}Lunas</span>`;
-    if (isOverdue(inv)) return `<span class="pill bad">Lewat jatuh tempo</span>`;
+    if (isOverdue(inv)) return `<span class="pill bad">Lewat tanggal bayar</span>`;
     return `<span class="pill warn">Belum lunas</span>`;
   }
 
@@ -361,7 +361,7 @@
       <a class="btn primary small" href="#/baru">${icon('plus', 18)}Buat invoice</a></div>
     <div class="summary">
       <div class="sum-card ${unpaid.length ? 'attn' : ''}"><div class="k">Belum dibayar</div><div class="v">${IV.rp(sumU)}</div>
-        <div class="s">${unpaid.length} invoice${overdue.length ? ` · ${overdue.length} lewat jatuh tempo` : ''}</div></div>
+        <div class="s">${unpaid.length} invoice${overdue.length ? ` · ${overdue.length} lewat tanggal bayar` : ''}</div></div>
       <div class="sum-card"><div class="k">Lunas bulan ini</div><div class="v">${IV.rp(sumP)}</div><div class="s">${paidMonth.length} invoice</div></div>
     </div>
     <div class="filters">
@@ -470,7 +470,7 @@
               </div></div>
           <div class="row pair">
             ${field({ id: 'f-issue', label: 'Tanggal terbit', type: 'date', value: d.issueDate, attrs: 'data-f="issueDate"' })}
-            ${field({ id: 'f-due', label: 'Jatuh tempo', type: 'date', value: d.dueDate, attrs: 'data-f="dueDate"' })}
+            ${field({ id: 'f-due', label: 'Tanggal pembayaran', type: 'date', value: d.dueDate, attrs: 'data-f="dueDate"' })}
           </div>
           <div class="field"><span class="lbl" id="lbl-tpl">Desain invoice</span>
             <div class="tpl-pick" role="radiogroup" aria-labelledby="lbl-tpl">
@@ -598,7 +598,7 @@
     if (!num) bad.push(['#f-number', 'Isi nomor invoice.']);
     else if (S.invoices.some((i) => i.id !== d.id && String(i.number || '').trim().toLowerCase() === num.toLowerCase())) bad.push(['#f-number', 'Nomor ini sudah dipakai invoice lain.']);
     if (!d.issueDate) bad.push(['#f-issue', 'Pilih tanggal terbit.']);
-    if (d.issueDate && d.dueDate && d.dueDate < d.issueDate) bad.push(['#f-due', 'Jatuh tempo tidak boleh sebelum tanggal terbit.']);
+    if (d.issueDate && d.dueDate && d.dueDate < d.issueDate) bad.push(['#f-due', 'Tanggal pembayaran tidak boleh sebelum tanggal terbit.']);
 
     const filled = d.items.filter(nonEmpty);
     let itemsMsg = '';
@@ -653,7 +653,7 @@
     const s = S.settings;
     const msg = [
       `Halo Kak ${(inv.client && inv.client.name) || ''}, terima kasih sudah memesan di ${[s.businessName, s.location].filter(Boolean).join(' ')}.`,
-      `Berikut tagihan ${inv.number} sebesar ${IV.rp(invTotal(inv))}, jatuh tempo ${IV.tgl(inv.dueDate)}.`,
+      `Berikut tagihan ${inv.number} sebesar ${IV.rp(invTotal(inv))}, tanggal pembayaran ${IV.tgl(inv.dueDate)}.`,
       (s.bankName || s.bankAccount) ? `Pembayaran dapat ditransfer ke ${[s.bankName, s.bankAccount].filter(Boolean).join(' ')}${s.bankHolder ? ' a.n. ' + s.bankHolder : ''}.` : '',
       'File invoice PDF kami kirimkan bersama pesan ini.'
     ].filter(Boolean).join('\n');
@@ -664,7 +664,7 @@
     <h1 class="page-title">${esc(inv.number)}</h1>${statusPill(inv)}
   </div>
   <div class="dt-meta"><span class="cn">${esc((inv.client && inv.client.name) || '')}</span>
-    <span><span class="tnum">${IV.rp(invTotal(inv))}</span> · Jatuh tempo ${IV.tgl(inv.dueDate)}</span></div>
+    <span><span class="tnum">${IV.rp(invTotal(inv))}</span> · Tanggal pembayaran ${IV.tgl(inv.dueDate)}</span></div>
   <div class="dt-actions">${detailActions(waLink)}</div>
   <div class="dt-more">
     <a class="btn small" href="#/edit/${esc(inv.id)}">${icon('edit', 18)}Edit</a>
@@ -906,7 +906,7 @@
     <div class="stack">
       <div class="row pair">${sf('prefix', 'Awalan nomor')}${sf('nextNumber', 'Nomor berikutnya', { attrs: 'data-s="nextNumber" inputmode="numeric"' })}</div>
       <small id="next-hint">Invoice berikutnya: <b>${esc(nextNumberStr())}</b></small>
-      ${sf('termDays', 'Termin pembayaran (hari)', { attrs: 'data-s="termDays" inputmode="numeric"', hint: 'Jatuh tempo diisi otomatis sekian hari setelah tanggal terbit.' })}
+      ${sf('termDays', 'Jarak tanggal pembayaran (hari)', { attrs: 'data-s="termDays" inputmode="numeric"', hint: 'Tanggal pembayaran diisi otomatis sekian hari setelah tanggal terbit. Isi 0 jika dibayar di hari yang sama.' })}
       <div class="field"><span class="lbl" id="lbl-stpl">Desain bawaan</span>
         <div class="tpl-pick" role="radiogroup" aria-labelledby="lbl-stpl">${radioTpl('serif', 'Serif Elegan', 'Klasik, huruf berkait')}${radioTpl('sans', 'Sans Modern', 'Bersih, kolom samping')}</div></div>
       <div class="field"><span class="lbl" id="lbl-acc">Warna utama</span><div class="swatches" role="radiogroup" aria-labelledby="lbl-acc">${sw('s-accent', 'accent', ACCENTS)}</div></div>

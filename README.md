@@ -7,7 +7,7 @@ Aplikasi web (PWA) untuk membuat, menyimpan, dan mengirim invoice W Bouquet Sang
 - Buat invoice dengan pratinjau langsung. Total, terbilang, dan nomor invoice terisi otomatis.
 - Dua desain: **Serif Elegan** dan **Sans Modern**.
 - Unduh PDF A4, atau bagikan langsung ke WhatsApp.
-- Riwayat invoice dengan pencarian, status lunas/belum lunas, dan tanda lewat jatuh tempo.
+- Riwayat invoice dengan pencarian, status lunas/belum lunas, dan tanda lewat tanggal pembayaran.
 - Data usaha W Bouquet sudah terisi bawaan, dan tetap bisa diubah di menu **Pengaturan**.
 - Cadangan dan pemulihan data lewat file `.json`.
 

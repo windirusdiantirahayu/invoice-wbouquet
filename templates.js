@@ -72,12 +72,13 @@
     return { sub, disc, ship, total: Math.max(0, sub - disc + ship) };
   }
 
-  /* Catatan bisa memakai {nomor}, {telepon}, {jatuh_tempo}. Baris yang token-nya kosong dibuang. */
+  /* Catatan bisa memakai {nomor}, {telepon}, {tanggal_pembayaran} (atau nama lamanya {jatuh_tempo}). Baris yang token-nya kosong dibuang. */
   function notesText(inv, s) {
-    const map = { nomor: inv.number || '', telepon: s.phone || '', jatuh_tempo: inv.dueDate ? tgl(inv.dueDate) : '' };
+    const pay = inv.dueDate ? tgl(inv.dueDate) : '';
+    const map = { nomor: inv.number || '', telepon: s.phone || '', jatuh_tempo: pay, tanggal_pembayaran: pay };
     return String(inv.notes || '').split(/\r?\n/).map((line) => {
       let empty = false;
-      const out = line.replace(/\{(nomor|telepon|jatuh_tempo)\}/g, (m, k) => { if (!map[k]) empty = true; return map[k]; });
+      const out = line.replace(/\{(nomor|telepon|jatuh_tempo|tanggal_pembayaran)\}/g, (m, k) => { if (!map[k]) empty = true; return map[k]; });
       return empty ? '' : out.trim();
     }).filter(Boolean);
   }
@@ -105,7 +106,6 @@
     const T = totals(inv);
     const items = validItems(inv);
     const paid = inv.status === 'paid';
-    const term = daysBetween(inv.issueDate, inv.dueDate);
     const contact = [s.phone, s.email].filter(Boolean).map(esc).join(' · ');
     const baddr = [lines(s.address), contact].filter(Boolean).join('<br>');
     const notes = notesText(inv, s);
@@ -173,8 +173,7 @@
     </div>
     <div class="s-meta">
       <div class="s-mrow"><span class="k">Tanggal Terbit</span><span class="v">${tgl(inv.issueDate)}</span></div>
-      <div class="s-mrow"><span class="k">Jatuh Tempo</span><span class="v">${tgl(inv.dueDate)}</span></div>
-      ${term > 0 ? `<div class="s-mrow"><span class="k">Termin</span><span class="v">${term} hari</span></div>` : ''}
+      <div class="s-mrow"><span class="k">Tanggal Pembayaran</span><span class="v">${tgl(inv.dueDate)}</span></div>
       <div class="s-msep"></div>
       <div class="s-lbl">Jumlah tagihan</div>
       <div class="s-mtotal">${rp(T.total)}</div>
@@ -273,7 +272,7 @@
     <div class="m-meta">
       <div><div class="k">No. Invoice</div><div class="v">${esc(inv.number || '—')}</div></div>
       <div><div class="k">Tanggal Terbit</div><div class="v">${tgl(inv.issueDate, true)}</div></div>
-      <div><div class="k">Jatuh Tempo</div><div class="v">${tgl(inv.dueDate, true)}</div></div>
+      <div><div class="k">Tanggal Pembayaran</div><div class="v">${tgl(inv.dueDate, true)}</div></div>
     </div>
     <div class="m-bill">
       <div class="m-lbl">Ditagih kepada</div>
