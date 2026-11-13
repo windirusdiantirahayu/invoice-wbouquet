@@ -66,6 +66,7 @@ styles.css             tampilan aplikasi dan invoice
 sw.js                  mode offline
 manifest.webmanifest   nama & ikon saat dipasang di HP
 logo.png, icons/       logo dan ikon aplikasi
+ttd.png                gambar tanda tangan (latar transparan) di kolom "Hormat kami"
 fonts/                 huruf Cormorant Garamond, Manrope, Plus Jakarta Sans (lisensi SIL OFL)
 vendor/                jsPDF dan html2canvas (lisensi MIT) untuk membuat PDF
 ```

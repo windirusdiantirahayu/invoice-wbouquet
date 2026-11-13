@@ -203,7 +203,7 @@
     <div class="s-sign">
       <div class="t">${s.location ? esc(s.location) + ', ' : ''}${tgl(inv.issueDate)}</div>
       <div class="t">Hormat kami,</div>
-      <div class="line"></div>
+      <div class="line"><img class="ttd" src="ttd.png" alt=""></div>
       <div class="nm">${esc(s.signer || ' ')}</div>
       <div class="bz">${esc(fullName)}</div>
     </div>
@@ -299,7 +299,7 @@
     <div class="m-sign">
       <div class="t">${s.location ? esc(s.location) + ', ' : ''}${tgl(inv.issueDate)}</div>
       <div class="t">Hormat kami,</div>
-      <div class="line"></div>
+      <div class="line"><img class="ttd" src="ttd.png" alt=""></div>
       <div class="nm">${esc(s.signer || ' ')}</div>
       <div class="bz">${esc(fullName)}</div>
     </div>
