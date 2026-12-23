@@ -1,11 +1,12 @@
 # Invoice W Bouquet
 
-Aplikasi web (PWA) untuk membuat, menyimpan, dan mengirim invoice W Bouquet Sangkulirang langsung dari HP. Bisa dipasang di layar utama Android dan tetap jalan tanpa internet.
+Aplikasi web (PWA) untuk membuat, menyimpan, dan mengirim invoice dan surat penawaran harga W Bouquet Sangkulirang langsung dari HP. Bisa dipasang di layar utama Android dan tetap jalan tanpa internet.
 
 ## Fitur
 
 - Buat invoice dengan pratinjau langsung. Total, terbilang, dan nomor invoice terisi otomatis.
-- Dua desain: **Serif Elegan** dan **Sans Modern**.
+- Buat **surat penawaran harga**: tekan **Buat**, lalu pilih **Surat Penawaran**. Kop, pola nomor, dan jabatan diatur di **Pengaturan → Surat penawaran**.
+- Dua desain invoice: **Serif Elegan** dan **Sans Modern**.
 - Unduh PDF A4, atau bagikan langsung ke WhatsApp.
 - Riwayat invoice dengan pencarian, status lunas/belum lunas, dan tanda lewat tanggal pembayaran.
 - Data usaha W Bouquet sudah terisi bawaan, dan tetap bisa diubah di menu **Pengaturan**.
@@ -54,6 +55,7 @@ Data invoice hanya ada di satu HP. Menghapus data Chrome, uninstall, atau ganti 
 
 - **Data usaha bawaan** (nama, alamat, rekening, catatan): ubah objek `DEFAULTS` di bagian atas `app.js`. Perubahan ini hanya berlaku untuk HP yang belum pernah membuka aplikasi, atau setelah klien menekan **Kembalikan data usaha bawaan**. Klien juga bisa mengubah semuanya sendiri di menu Pengaturan.
 - **Desain invoice**: fungsi `serif()` dan `sans()` di `templates.js`, gayanya di bagian bawah `styles.css` (kelas `.inv-serif` dan `.inv-sans`).
+- **Desain surat penawaran**: fungsi `offer()` di `templates.js`, gayanya di kelas `.inv-offer`. Kalimat pembuka dan penutup bawaan ada di objek `OFFER_TEXT` di `app.js`.
 - **Setiap kali mengubah file**, naikkan `VERSION` di `sw.js` (misal `wb-invoice-v1` → `wb-invoice-v2`), lalu unggah ulang. Aplikasi di HP akan menampilkan pesan **Versi baru tersedia → Muat ulang**. Data klien tidak hilang.
 
 ## Isi folder
@@ -61,7 +63,7 @@ Data invoice hanya ada di satu HP. Menghapus data Chrome, uninstall, atau ganti 
 ```
 index.html             halaman aplikasi
 app.js                 logika aplikasi + data usaha bawaan
-templates.js           dua template invoice, format rupiah, tanggal, terbilang
+templates.js           dua template invoice, surat penawaran, format rupiah, tanggal, terbilang
 styles.css             tampilan aplikasi dan invoice
 sw.js                  mode offline
 manifest.webmanifest   nama & ikon saat dipasang di HP

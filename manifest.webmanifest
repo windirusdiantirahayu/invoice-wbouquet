@@ -1,7 +1,7 @@
 {
   "name": "Invoice W Bouquet",
   "short_name": "W Invoice",
-  "description": "Buat, simpan, dan kirim invoice W Bouquet Sangkulirang langsung dari HP.",
+  "description": "Buat, simpan, dan kirim invoice dan surat penawaran W Bouquet Sangkulirang langsung dari HP.",
   "lang": "id",
   "id": "./",
   "start_url": "./",

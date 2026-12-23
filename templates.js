@@ -1,4 +1,4 @@
-/* Invoice W Bouquet — pembantu format & dua template invoice (Serif Elegan, Sans Modern).
+/* Invoice W Bouquet — pembantu format, dua template invoice (Serif Elegan, Sans Modern), dan surat penawaran.
    Setiap template menerima (invoice, pengaturan) dan mengembalikan HTML kertas A4 selebar 794 px. */
 (function (global) {
   'use strict';
@@ -173,7 +173,7 @@
     </div>
     <div class="s-meta">
       <div class="s-mrow"><span class="k">Tanggal Terbit</span><span class="v">${tgl(inv.issueDate)}</span></div>
-      <div class="s-mrow"><span class="k">Tanggal Pembayaran</span><span class="v">${tgl(inv.dueDate)}</span></div>
+      ${inv.dueDate ? `<div class="s-mrow"><span class="k">Tanggal Pembayaran</span><span class="v">${tgl(inv.dueDate)}</span></div>` : ''}
       <div class="s-msep"></div>
       <div class="s-lbl">Jumlah tagihan</div>
       <div class="s-mtotal">${rp(T.total)}</div>
@@ -269,10 +269,10 @@
         ? `<div class="m-badge paid">${ic.check('#1E5B34')}LUNAS</div>`
         : `<div class="m-badge">${ic.clock('#7A4A00')}BELUM LUNAS</div>`}
     </div>
-    <div class="m-meta">
+    <div class="m-meta"${inv.dueDate ? '' : ' style="grid-template-columns:repeat(2,minmax(0,1fr))"'}>
       <div><div class="k">No. Invoice</div><div class="v">${esc(inv.number || '—')}</div></div>
       <div><div class="k">Tanggal Terbit</div><div class="v">${tgl(inv.issueDate, true)}</div></div>
-      <div><div class="k">Tanggal Pembayaran</div><div class="v">${tgl(inv.dueDate, true)}</div></div>
+      ${inv.dueDate ? `<div><div class="k">Tanggal Pembayaran</div><div class="v">${tgl(inv.dueDate, true)}</div></div>` : ''}
     </div>
     <div class="m-bill">
       <div class="m-lbl">Ditagih kepada</div>
@@ -306,9 +306,75 @@
 </div>`;
   }
 
+  /* ---------------- Template 3: Surat Penawaran Harga ---------------- */
+  function offer(inv, s) {
+    const acc = s.accent || '#3A2348';
+    const c = inv.client || {};
+    const total = totals(inv).total;
+    const rows = validItems(inv).map((it, i) => `
+      <tr>
+        <td class="o-no">${String(i + 1).padStart(2, '0')}</td>
+        <td class="o-b">${esc(it.name)}</td>
+        <td class="o-spec">${lines(it.note)}</td>
+        <td class="c">${num(it.qty)}</td>
+        <td class="c">${esc(it.unit)}</td>
+        <td class="r">${rp(it.price)}</td>
+        <td class="r o-b">${rp((Number(it.price) || 0) * (Number(it.qty) || 0))}</td>
+      </tr>`).join('');
+
+    return `
+<div class="inv inv-offer" style="--acc:${esc(acc)}">
+  <div class="o-bar"></div>
+  <header class="o-hd">
+    <img class="o-logo" src="${esc(s.logo || 'logo.png')}" alt="">
+    <div>
+      <div class="o-name">${esc(s.offerName || s.businessName || 'Nama Usaha')}</div>
+      <div class="o-addr">${[lines(s.offerAddress), s.phone ? 'No. HP: ' + esc(s.phone) : ''].filter(Boolean).join('<br>')}</div>
+    </div>
+  </header>
+  <section class="o-body">
+    <h1>SURAT PENAWARAN HARGA</h1>
+    <div class="o-to">
+      <div>
+        <div class="o-lbl">Kepada Yth.</div>
+        <div class="o-cname">${esc(c.name || '—')}</div>
+        <div class="o-mut">${lines(c.address)}</div>
+      </div>
+      <div class="o-meta">
+        <span class="k">Nomor</span><span class="v">${esc(inv.number || '—')}</span>
+        <span class="k">Tanggal</span><span class="v">${tgl(inv.issueDate)}</span>
+        <span class="k">Perihal</span><span class="v">${esc(inv.subject || '—')}</span>
+      </div>
+    </div>
+    <div class="o-open">${lines(inv.opening)}</div>
+    <table>
+      <colgroup><col style="width:34px"><col style="width:128px"><col><col style="width:44px"><col style="width:60px"><col style="width:100px"><col style="width:96px"></colgroup>
+      <thead><tr><th>No</th><th>Nama Barang</th><th>Spesifikasi / Keterangan</th><th class="c">Qty</th><th class="c">Satuan</th><th class="r">Harga Satuan</th><th class="r">Jumlah</th></tr></thead>
+      <tbody>${rows || '<tr><td></td><td class="o-mut">Belum ada barang</td><td></td><td></td><td></td><td></td><td></td></tr>'}</tbody>
+    </table>
+    <div class="o-tot">
+      <div class="o-words"><div class="o-lbl">Terbilang</div><div class="w">${terbilang(total)}</div></div>
+      <div class="o-due"><span class="k">TOTAL</span><span class="v">${rp(total)}</span></div>
+    </div>
+    <div class="o-close">${lines(inv.closing)}</div>
+    <div class="o-sign">
+      <div class="o-mut">Hormat kami,</div>
+      <div class="line"><img class="ttd" src="ttd.png" alt=""></div>
+      <div class="nm">${esc(s.signer || ' ')}</div>
+      <div class="o-mut">${esc(s.offerRole)}</div>
+    </div>
+  </section>
+  <footer class="o-ft">
+    <div class="o-thanks">${esc(s.thanks || 'Terima kasih atas kepercayaan Anda.')}</div>
+    <div>${esc(s.phone)}</div>
+  </footer>
+</div>`;
+  }
+
   global.IV = { esc, lines, num, rp, tgl, today, addDays, daysBetween, parseDate, terbilang, totals, notesText, validItems };
   global.InvoiceTemplates = {
     serif: { name: 'Serif Elegan', render: serif },
-    sans: { name: 'Sans Modern', render: sans }
+    sans: { name: 'Sans Modern', render: sans },
+    offer: { name: 'Surat Penawaran', render: offer }
   };
 })(window);

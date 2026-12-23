@@ -1,15 +1,16 @@
 /* Invoice W Bouquet — logika aplikasi (riwayat, formulir, pratinjau, PDF, pengaturan, cadangan).
+   Dua jenis dokumen: invoice dan surat penawaran (kind: 'offer'). Data lama tanpa kind adalah invoice.
    Data tersimpan di IndexedDB perangkat. Tidak ada server. */
 (function () {
   'use strict';
 
-  const APP_VERSION = '1.5.0';
+  const APP_VERSION = '1.6.2';
 
   /* Data usaha bawaan. Bisa diubah di menu Pengaturan; tombol "Kembalikan data bawaan" memakai nilai ini. */
   const DEFAULTS = Object.freeze({
     businessName: 'W Bouquet',
     location: 'Sangkulirang',
-    signer: 'Windy Rusdianti Rahayu',
+    signer: 'Windi Rusdianti Rahayu',
     address: 'Jln. Bengkirai No. 47, Sangkulirang\nKalimantan Timur 75686',
     phone: '0821-5866-0684',
     email: 'windyrr99@icloud.com',
@@ -28,9 +29,21 @@
     sideColor: '#EFE6F2',
     notes: 'Mohon cantumkan nomor invoice ({nomor}) pada berita transfer.\nKirim bukti transfer via WhatsApp ke {telepon}.',
     thanks: 'Terima kasih atas kepercayaan Anda.',
+    offerName: 'Windi Rusdianti Rahayu',
+    offerAddress: 'Jl. Tenggiri, Desa Bukit Makmur, Kaliorang',
+    offerRole: 'Owner',
+    offerFormat: '{no}/PNW-WRR/{bulan}/{tahun}',
+    offerNext: 3,
     lastBackup: null
   });
-  const BUSINESS_KEYS = ['businessName', 'location', 'signer', 'address', 'phone', 'email', 'social', 'logo', 'bankName', 'bankAccount', 'bankHolder', 'currency', 'notes', 'thanks'];
+  /* Isi bawaan surat penawaran baru; bisa diubah di tiap surat. */
+  const OFFER_TEXT = Object.freeze({
+    place: 'di Tempat',
+    subject: 'Penawaran Harga',
+    opening: 'Dengan hormat,\nSehubungan dengan permintaan Bapak/Ibu, bersama ini kami mengajukan penawaran harga untuk barang-barang berikut:',
+    closing: 'Demikian surat penawaran ini kami sampaikan. Atas perhatian dan kerja samanya, kami ucapkan terima kasih.'
+  });
+  const BUSINESS_KEYS = ['businessName', 'location', 'signer', 'address', 'phone', 'email', 'social', 'logo', 'bankName', 'bankAccount', 'bankHolder', 'currency', 'notes', 'thanks', 'offerName', 'offerAddress', 'offerRole'];
   const ACCENTS = [['#3A2348', 'Ungu plum'], ['#5B3A6E', 'Ungu lavender'], ['#6B2F4A', 'Merah anggur'], ['#2F3B4A', 'Biru arang']];
   const SIDES = [['#EFE6F2', 'Lilac'], ['#F3EEE9', 'Krem'], ['#E9EEF2', 'Abu kebiruan'], ['#F4F2F5', 'Abu muda']];
 
@@ -92,6 +105,7 @@
     list: { q: '', f: 'all' },
     ed: null,
     draftNew: null,
+    draftOffer: null,
     installEvt: null,
     swWaiting: null,
     updateRequested: false
@@ -105,7 +119,11 @@
   function debounce(fn, ms) { let t; return function () { const a = arguments; clearTimeout(t); t = setTimeout(() => fn.apply(null, a), ms); }; }
   function byId(id) { return S.invoices.find((i) => i.id === id); }
   function invTotal(inv) { return IV.totals(inv).total; }
-  function isOverdue(inv) { return inv.status !== 'paid' && inv.dueDate && inv.dueDate < IV.today(); }
+  function isOffer(inv) { return !!inv && inv.kind === 'offer'; }
+  function docName(inv) { return isOffer(inv) ? 'Surat penawaran' : 'Invoice'; }
+  function draftKey(kind) { return kind === 'offer' ? 'draftOffer' : 'draftNew'; }
+  function newHash(kind) { return kind === 'offer' ? '#/baru/penawaran' : '#/baru'; }
+  function isOverdue(inv) { return !isOffer(inv) && inv.status !== 'paid' && inv.dueDate && inv.dueDate < IV.today(); }
   function sortInvoices() {
     S.invoices.sort((a, b) => String(b.createdAt || b.issueDate || '').localeCompare(String(a.createdAt || a.issueDate || '')));
   }
@@ -119,6 +137,35 @@
     if (p && !v.startsWith(p)) return null;
     const rest = v.slice(p.length);
     return /^\d+$/.test(rest) ? Number(rest) : null;
+  }
+  /* Nomor surat penawaran mengikuti pola, mis. {no}/PNW-WRR/{bulan}/{tahun} → 001/PNW-WRR/XII/2026 */
+  const ROMAWI = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+  function offerNumberStr(iso) {
+    const s = S.settings;
+    const d = IV.parseDate(iso) || new Date();
+    const no = String(Math.max(1, Number(s.offerNext) || 1)).padStart(Number(s.padding) || 3, '0');
+    return String(s.offerFormat || DEFAULTS.offerFormat).split('{no}').join(no).split('{bulan}').join(ROMAWI[d.getMonth()]).split('{tahun}').join(String(d.getFullYear()));
+  }
+  function offerNumberValue(str) {
+    const pat = String(S.settings.offerFormat || DEFAULTS.offerFormat).replace(/[.*+?^$()|[\]\\]/g, '\\$&')
+      .replace('{no}', '(\\d+)').split('{no}').join('\\d+').split('{bulan}').join('[IVX]+').split('{tahun}').join('\\d{4}');
+    let m = null;
+    try { m = new RegExp('^' + pat + '$').exec(String(str || '').trim()); } catch (e) { m = null; }
+    return m && m[1] ? Number(m[1]) : null;
+  }
+  /* Majukan penghitung nomor bila nomor dokumen ini sama atau lebih besar. */
+  function bumpNumber(inv) {
+    const n = isOffer(inv) ? offerNumberValue(inv.number) : numberValue(inv.number);
+    const k = isOffer(inv) ? 'offerNext' : 'nextNumber';
+    if (n == null || n < (Number(S.settings[k]) || 1)) return false;
+    S.settings[k] = n + 1;
+    return true;
+  }
+  /* Gabungkan dengan data bawaan, sekaligus membetulkan ejaan lama nama penanda tangan. */
+  function loadSettings(saved) {
+    const s = Object.assign(clone(DEFAULTS), saved || {});
+    if (s.signer === 'Windy Rusdianti Rahayu') s.signer = DEFAULTS.signer;
+    return s;
   }
   function logoSrc() { return S.settings.logo || 'logo.png'; }
   function renderSettings() { return Object.assign({}, S.settings, { logo: logoSrc() }); }
@@ -142,7 +189,7 @@
     return d.length >= 10 ? d : '';
   }
   function pdfName(inv) {
-    return ('Invoice ' + (inv.number || '') + ' - ' + ((inv.client && inv.client.name) || 'pelanggan')).replace(/[\\/:*?"<>|]+/g, '-').trim() + '.pdf';
+    return ((isOffer(inv) ? 'Surat Penawaran ' : 'Invoice ') + (inv.number || '') + ' - ' + ((inv.client && inv.client.name) || 'pelanggan')).replace(/[\\/:*?"<>|]+/g, '-').trim() + '.pdf';
   }
   function isStandalone() {
     return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -265,15 +312,15 @@
     const s = S.settings;
     return `
 <header class="app-header"><div class="inner">
-  <a class="brand" href="#/" aria-label="Riwayat invoice">
+  <a class="brand" href="#/" aria-label="Riwayat dokumen">
     <img src="${esc(logoSrc())}" alt="" id="brand-logo">
     <span class="b-txt">
       <span class="bn" id="brand-name">${esc(s.businessName || 'Invoice')}</span>
-      <span class="bs">Invoice</span>
+      <span class="bs">Invoice &amp; Penawaran</span>
     </span>
   </a>
   <nav class="top-nav" aria-label="Menu utama">
-    ${NAV.map(([k, h, l, ic]) => `<a href="${h}" class="${k === 'new' ? 'cta' : ''}" ${active === k ? 'aria-current="page"' : ''}>${icon(ic, 18)}${k === 'new' ? 'Buat invoice' : l}</a>`).join('')}
+    ${NAV.map(([k, h, l, ic]) => `<a href="${h}" class="${k === 'new' ? 'cta' : ''}" ${active === k ? 'aria-current="page"' : ''}>${icon(ic, 18)}${k === 'new' ? 'Buat baru' : l}</a>`).join('')}
   </nav>
 </div></header>
 <main id="main">${content}</main>
@@ -283,6 +330,7 @@
   }
 
   function statusPill(inv) {
+    if (isOffer(inv)) return '<span class="pill offer">Penawaran</span>';
     if (inv.status === 'paid') return `<span class="pill ok">${icon('check', 13)}Lunas</span>`;
     if (isOverdue(inv)) return `<span class="pill bad">Lewat tanggal bayar</span>`;
     return `<span class="pill warn">Belum lunas</span>`;
@@ -334,10 +382,10 @@
   /* ---------------- Layar: Riwayat ---------------- */
   function viewList() {
     const all = S.invoices;
-    const unpaid = all.filter((i) => i.status !== 'paid');
+    const unpaid = all.filter((i) => !isOffer(i) && i.status !== 'paid');
     const overdue = unpaid.filter(isOverdue);
     const ym = IV.today().slice(0, 7);
-    const paidMonth = all.filter((i) => i.status === 'paid' && String(i.paidAt || i.issueDate || '').slice(0, 7) === ym);
+    const paidMonth = all.filter((i) => !isOffer(i) && i.status === 'paid' && String(i.paidAt || i.issueDate || '').slice(0, 7) === ym);
     const sumU = unpaid.reduce((t, i) => t + invTotal(i), 0);
     const sumP = paidMonth.reduce((t, i) => t + invTotal(i), 0);
 
@@ -345,30 +393,31 @@
 
     if (!all.length) {
       return `${storageWarn}<div id="install-slot">${installCard('list')}</div>
-      <div class="page-head"><h1 class="page-title">Riwayat invoice</h1></div>
+      <div class="page-head"><h1 class="page-title">Riwayat</h1></div>
       <div class="empty">
-        <h2>Belum ada invoice</h2>
-        <p>Data usaha ${esc(S.settings.businessName || '')} sudah terisi. Anda bisa langsung membuat invoice, atau memeriksa datanya dulu di Pengaturan.</p>
+        <h2>Belum ada dokumen</h2>
+        <p>Data usaha ${esc(S.settings.businessName || '')} sudah terisi. Anda bisa langsung membuat invoice atau surat penawaran, atau memeriksa datanya dulu di Pengaturan.</p>
         <div class="btn-row">
-          <a class="btn primary" href="#/baru">${icon('plus')}Buat invoice pertama</a>
+          <a class="btn primary" href="#/baru">${icon('plus')}Buat invoice</a>
+          <a class="btn soft" href="#/baru/penawaran">${icon('form')}Buat surat penawaran</a>
           <a class="btn" href="#/pengaturan">${icon('settings')}Periksa data usaha</a>
         </div>
       </div>`;
     }
 
     return `${storageWarn}<div id="install-slot">${installCard('list')}</div>
-    <div class="page-head"><h1 class="page-title">Riwayat invoice</h1><span class="spacer"></span>
-      <a class="btn primary small" href="#/baru">${icon('plus', 18)}Buat invoice</a></div>
+    <div class="page-head"><h1 class="page-title">Riwayat</h1><span class="spacer"></span>
+      <a class="btn primary small" href="#/baru">${icon('plus', 18)}Buat baru</a></div>
     <div class="summary">
       <div class="sum-card ${unpaid.length ? 'attn' : ''}"><div class="k">Belum dibayar</div><div class="v">${IV.rp(sumU)}</div>
         <div class="s">${unpaid.length} invoice${overdue.length ? ` · ${overdue.length} lewat tanggal bayar` : ''}</div></div>
       <div class="sum-card"><div class="k">Lunas bulan ini</div><div class="v">${IV.rp(sumP)}</div><div class="s">${paidMonth.length} invoice</div></div>
     </div>
     <div class="filters">
-      <div class="search">${icon('search', 18)}<label for="q" class="sr-only">Cari invoice</label>
+      <div class="search">${icon('search', 18)}<label for="q" class="sr-only">Cari dokumen</label>
         <input class="input" id="q" type="search" placeholder="Cari nama pelanggan atau nomor" value="${esc(S.list.q)}" autocomplete="off"></div>
-      <div class="seg full" role="group" aria-label="Saring status">
-        ${[['all', 'Semua'], ['unpaid', 'Belum lunas'], ['paid', 'Lunas']].map(([v, l]) => `<button type="button" data-act="filter" data-v="${v}" aria-pressed="${S.list.f === v}">${l}</button>`).join('')}
+      <div class="seg full seg-filter" role="group" aria-label="Saring dokumen">
+        ${[['all', 'Semua'], ['unpaid', 'Belum lunas'], ['paid', 'Lunas'], ['offer', 'Penawaran']].map(([v, l]) => `<button type="button" data-act="filter" data-v="${v}" aria-pressed="${S.list.f === v}">${l}</button>`).join('')}
       </div>
     </div>
     <div id="list-body">${listBody()}</div>`;
@@ -376,12 +425,13 @@
   function listBody() {
     const q = S.list.q.trim().toLowerCase();
     const rows = S.invoices.filter((i) => {
-      if (S.list.f === 'paid' && i.status !== 'paid') return false;
-      if (S.list.f === 'unpaid' && i.status === 'paid') return false;
+      if (S.list.f === 'offer' && !isOffer(i)) return false;
+      if (S.list.f === 'paid' && (isOffer(i) || i.status !== 'paid')) return false;
+      if (S.list.f === 'unpaid' && (isOffer(i) || i.status === 'paid')) return false;
       if (!q) return true;
       return String((i.client && i.client.name) || '').toLowerCase().includes(q) || String(i.number || '').toLowerCase().includes(q);
     });
-    if (!rows.length) return `<div class="empty"><h2>Tidak ada yang cocok</h2><p>Coba kata kunci lain atau ubah saringan status.</p></div>`;
+    if (!rows.length) return `<div class="empty"><h2>Tidak ada yang cocok</h2><p>Coba kata kunci lain atau ubah saringan.</p></div>`;
     return `<div class="inv-list">${rows.map((i) => `
       <a class="inv-row" href="#/invoice/${esc(i.id)}">
         <div class="ir-main"><div class="ir-name">${esc((i.client && i.client.name) || 'Tanpa nama')}</div>
@@ -391,11 +441,30 @@
   }
 
   /* ---------------- Layar: Formulir invoice ---------------- */
-  function newItem() { return { id: uid(), name: '', note: '', price: 0, qty: 1 }; }
-  function newDraft() {
+  function newItem(kind) {
+    const it = { id: uid(), name: '', note: '', price: 0, qty: 1 };
+    if (kind === 'offer') it.unit = 'Unit';
+    return it;
+  }
+  /* Tanggal pembayaran bawaan; kosong bila jarak hari di Pengaturan dikosongkan. */
+  function defaultDue(iso) {
+    const n = S.settings.termDays;
+    return n === '' || n == null ? '' : IV.addDays(iso, n);
+  }
+  function newDraft(kind) {
     const t = IV.today();
+    if (kind === 'offer') {
+      return {
+        id: uid(), kind: 'offer', number: offerNumberStr(t), issueDate: t, dueDate: null,
+        status: null, paidAt: null, template: 'offer',
+        client: { name: '', phone: '', email: '', address: OFFER_TEXT.place },
+        subject: OFFER_TEXT.subject, opening: OFFER_TEXT.opening, closing: OFFER_TEXT.closing,
+        items: [newItem('offer')], discount: 0, shipping: 0, notes: '',
+        createdAt: null, updatedAt: null
+      };
+    }
     return {
-      id: uid(), number: nextNumberStr(), issueDate: t, dueDate: IV.addDays(t, S.settings.termDays),
+      id: uid(), number: nextNumberStr(), issueDate: t, dueDate: defaultDue(t),
       status: 'unpaid', paidAt: null, template: S.settings.template || 'serif',
       client: { name: '', phone: '', email: '', address: '' },
       items: [newItem()], discount: 0, shipping: 0, notes: S.settings.notes || '',
@@ -403,29 +472,34 @@
     };
   }
   function draftHasContent(d) {
-    return !!(d && ((d.client && (d.client.name || d.client.phone || d.client.address)) || (d.items || []).some((it) => it.name || Number(it.price))));
+    return !!(d && ((d.client && (d.client.name || d.client.phone || (!isOffer(d) && d.client.address))) || (d.items || []).some((it) => it.name || Number(it.price))));
   }
-  function prepareNew(fromDraft) {
-    if (fromDraft) { S.ed = { draft: fromDraft, isNew: true, dirty: true, pane: 'form', dueTouched: false, restored: false }; return; }
-    if (draftHasContent(S.draftNew)) {
-      const d = S.draftNew;
-      if (S.invoices.some((i) => i.number === d.number)) d.number = nextNumberStr();
+  function prepareNew(kind, fromDraft) {
+    if (fromDraft) { S.ed = { draft: fromDraft, isNew: true, dirty: true, pane: 'form', dueTouched: !fromDraft.dueDate, restored: false }; return; }
+    const saved = S[draftKey(kind)];
+    if (draftHasContent(saved)) {
+      const d = saved;
+      if (S.invoices.some((i) => i.number === d.number)) d.number = kind === 'offer' ? offerNumberStr(d.issueDate) : nextNumberStr();
       S.ed = { draft: d, isNew: true, dirty: true, pane: 'form', dueTouched: true, restored: true };
     } else {
-      S.ed = { draft: newDraft(), isNew: true, dirty: false, pane: 'form', dueTouched: false, restored: false };
+      S.ed = { draft: newDraft(kind), isNew: true, dirty: false, pane: 'form', dueTouched: false, restored: false };
     }
   }
 
   function itemHtml(it, i) {
+    const offer = isOffer(S.ed && S.ed.draft);
+    const price = field({ id: 'it-price-' + it.id, label: 'Harga satuan', money: true, value: it.price ? IV.num(it.price) : '', attrs: 'data-if="price" inputmode="numeric" placeholder="0"' });
+    const qty = field({ id: 'it-qty-' + it.id, label: 'Qty', value: String(it.qty == null ? '' : it.qty), attrs: 'data-if="qty" inputmode="numeric" style="text-align:center"' });
     return `<div class="item" data-item="${esc(it.id)}">
       <div class="item-head"><span class="n">BARANG ${i + 1}</span>
         <button type="button" class="icon-btn" data-act="del-item" data-id="${esc(it.id)}" aria-label="Hapus barang ${i + 1}">${icon('trash', 18)}</button></div>
       ${field({ id: 'it-name-' + it.id, label: 'Nama barang', value: it.name, attrs: 'data-if="name" placeholder="Contoh: Karangan bunga papan"' })}
-      ${field({ id: 'it-note-' + it.id, label: 'Keterangan', opt: true, value: it.note, attrs: 'data-if="note" placeholder="Contoh: Ukuran 180 × 150 cm"' })}
-      <div class="item-grid">
-        ${field({ id: 'it-price-' + it.id, label: 'Harga satuan', money: true, value: it.price ? IV.num(it.price) : '', attrs: 'data-if="price" inputmode="numeric" placeholder="0"' })}
-        ${field({ id: 'it-qty-' + it.id, label: 'Qty', value: String(it.qty == null ? '' : it.qty), attrs: 'data-if="qty" inputmode="numeric" style="text-align:center"' })}
-      </div>
+      ${offer
+        ? field({ id: 'it-note-' + it.id, label: 'Spesifikasi / keterangan', opt: true, textarea: true, value: it.note, attrs: 'data-if="note" rows="2" placeholder="Contoh: Ucapan turut berduka cita atas meninggalnya …"' })
+          + price
+          + `<div class="row pair">${qty}${field({ id: 'it-unit-' + it.id, label: 'Satuan', value: it.unit, attrs: 'data-if="unit" placeholder="Unit"' })}</div>`
+        : field({ id: 'it-note-' + it.id, label: 'Keterangan', opt: true, value: it.note, attrs: 'data-if="note" placeholder="Contoh: Ukuran 180 × 150 cm"' })
+          + `<div class="item-grid">${price}${qty}</div>`}
       <div class="item-sub">Jumlah <b data-sub>${IV.rp((Number(it.price) || 0) * (Number(it.qty) || 0))}</b></div>
     </div>`;
   }
@@ -433,24 +507,29 @@
   function viewEditor() {
     const e = S.ed;
     const d = e.draft;
+    const offer = isOffer(d);
     const names = [...new Set(S.invoices.map((i) => (i.client && i.client.name) || '').filter(Boolean))];
     const tpl = (name, val, key, label, sub) => `<label class="${key}"><input type="radio" name="${name}" value="${key}" ${val === key ? 'checked' : ''}><b>${label}</b><span>${sub}</span></label>`;
     return `<div class="editor ${e.pane === 'preview' ? 'pane-preview' : ''}" id="editor">
   <div class="ed-head">
     <div class="ed-title">
       <a class="icon-btn back" href="${e.isNew ? '#/' : '#/invoice/' + esc(d.id)}" aria-label="Kembali">${icon('back')}</a>
-      <h1 class="page-title">${e.isNew ? 'Invoice baru' : 'Edit ' + esc(d.number)}</h1>
+      <h1 class="page-title">${e.isNew ? (offer ? 'Surat penawaran baru' : 'Invoice baru') : 'Edit ' + esc(d.number)}</h1>
     </div>
     <div class="seg full ed-tabs" role="group" aria-label="Tampilan">
       <button type="button" data-act="pane" data-v="form" aria-pressed="${e.pane !== 'preview'}">${icon('form', 18)}Isi data</button>
       <button type="button" data-act="pane" data-v="preview" aria-pressed="${e.pane === 'preview'}">${icon('eye', 18)}Pratinjau</button>
     </div>
   </div>
+  ${e.isNew ? `<nav class="seg full kind-pick" aria-label="Jenis dokumen">
+    <a href="#/baru" ${offer ? '' : 'aria-current="page"'}>Invoice</a>
+    <a href="#/baru/penawaran" ${offer ? 'aria-current="page"' : ''}>Surat Penawaran</a>
+  </nav>` : ''}
   ${e.restored ? `<div class="banner" id="restored-banner"><div class="b-text"><strong>Melanjutkan draf terakhir</strong><p>Isian yang belum disimpan dikembalikan.</p></div>
     <div class="b-actions"><button type="button" class="btn small" data-act="new-fresh">Mulai dari kosong</button></div></div>` : ''}
   <div class="ed-grid">
     <form class="ed-form" id="ed-form" novalidate autocomplete="off">
-      <section class="card"><h2>Pelanggan</h2><p class="hint">Ketik nama pelanggan lama untuk mengisi kontaknya otomatis.</p>
+      ${offer ? offerFields(d) : `<section class="card"><h2>Pelanggan</h2><p class="hint">Ketik nama pelanggan lama untuk mengisi kontaknya otomatis.</p>
         <div class="stack">
           ${field({ id: 'f-cname', label: 'Nama pelanggan', value: d.client.name, attrs: 'data-f="client.name" list="clients" autocapitalize="words"' })}
           <div class="row">
@@ -468,9 +547,13 @@
                 <label><input type="radio" name="status" value="unpaid" ${d.status !== 'paid' ? 'checked' : ''}>Belum lunas</label>
                 <label><input type="radio" name="status" value="paid" ${d.status === 'paid' ? 'checked' : ''}>Lunas</label>
               </div></div>
-          <div class="row pair">
-            ${field({ id: 'f-issue', label: 'Tanggal terbit', type: 'date', value: d.issueDate, attrs: 'data-f="issueDate"' })}
-            ${field({ id: 'f-due', label: 'Tanggal pembayaran', type: 'date', value: d.dueDate, attrs: 'data-f="dueDate"' })}
+          ${field({ id: 'f-issue', label: 'Tanggal terbit', type: 'date', value: d.issueDate, attrs: 'data-f="issueDate"' })}
+          <div class="field">
+            <label for="f-due">Tanggal pembayaran <span class="opt">(opsional)</span></label>
+            <div class="date-clear"><input class="input" id="f-due" type="date" value="${esc(d.dueDate)}" data-f="dueDate">
+              <button type="button" class="btn" id="due-clear" data-act="clear-due" ${d.dueDate ? '' : 'hidden'}>Kosongkan</button></div>
+            <small>Jika dikosongkan, tanggal pembayaran tidak tampil di invoice.</small>
+            <div class="err" aria-live="polite"></div>
           </div>
           <div class="field"><span class="lbl" id="lbl-tpl">Desain invoice</span>
             <div class="tpl-pick" role="radiogroup" aria-labelledby="lbl-tpl">
@@ -478,13 +561,18 @@
               ${tpl('template', d.template, 'sans', 'Sans Modern', 'Bersih, kolom samping')}
             </div></div>
         </div>
-      </section>
-      <section class="card"><h2>Barang</h2>
+      </section>`}
+      <section class="card"><h2>Barang</h2>${offer ? '<p class="hint">Tulis harga yang sudah termasuk ongkos kirim.</p>' : ''}
         <div class="stack" id="items">${d.items.map(itemHtml).join('')}</div>
         <button type="button" class="btn soft block" data-act="add-item" style="margin-top:16px">${icon('plus')}Tambah barang</button>
         <div class="err" id="err-items" aria-live="polite"></div>
       </section>
-      <section class="card"><h2>Biaya lain</h2><p class="hint">Kosongkan jika tidak ada.</p>
+      ${offer ? `<section class="card"><h2>Kalimat surat</h2>
+        <div class="stack">
+          ${field({ id: 'f-opening', label: 'Pembuka', textarea: true, value: d.opening, attrs: 'data-f="opening" rows="4"' })}
+          ${field({ id: 'f-closing', label: 'Penutup', textarea: true, value: d.closing, attrs: 'data-f="closing" rows="3"' })}
+        </div>
+      </section>` : `<section class="card"><h2>Biaya lain</h2><p class="hint">Kosongkan jika tidak ada.</p>
         <div class="row pair">
           ${field({ id: 'f-disc', label: 'Diskon', money: true, value: d.discount ? IV.num(d.discount) : '', attrs: 'data-f="discount" data-money inputmode="numeric" placeholder="0"' })}
           ${field({ id: 'f-ship', label: 'Ongkos kirim', money: true, value: d.shipping ? IV.num(d.shipping) : '', attrs: 'data-f="shipping" data-money inputmode="numeric" placeholder="0"' })}
@@ -492,28 +580,48 @@
       </section>
       <section class="card"><h2>Catatan</h2><p class="hint">Tulis {nomor} untuk nomor invoice dan {telepon} untuk nomor WhatsApp usaha.</p>
         ${field({ id: 'f-notes', label: 'Catatan di invoice', opt: true, textarea: true, value: d.notes, attrs: 'data-f="notes" rows="3"' })}
-      </section>
+      </section>`}
     </form>
-    <aside class="ed-preview" aria-label="Pratinjau invoice"><div class="pv-frame" id="pv"></div></aside>
+    <aside class="ed-preview" aria-label="Pratinjau dokumen"><div class="pv-frame" id="pv"></div></aside>
   </div>
   <datalist id="clients">${names.map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>
   <div class="ed-bar"><div class="inner">
-    <div class="tot"><div class="k">Total tagihan</div><div class="v" id="ed-total">${IV.rp(invTotal(d))}</div></div>
+    <div class="tot"><div class="k">${offer ? 'Total penawaran' : 'Total tagihan'}</div><div class="v" id="ed-total">${IV.rp(invTotal(d))}</div></div>
     <button type="button" class="btn primary" data-act="save">${icon('check')}Simpan</button>
   </div></div>
 </div>`;
   }
 
-  const saveDraftSoon = debounce(() => {
-    if (S.ed && S.ed.isNew) Store.set('draftNew', clone(S.ed.draft)).catch(() => {});
-  }, 500);
+  /* Kartu formulir khusus surat penawaran: penerima dan detail surat. */
+  function offerFields(d) {
+    return `<section class="card"><h2>Kepada</h2>
+        <div class="stack">
+          ${field({ id: 'f-cname', label: 'Nama perusahaan / penerima', value: d.client.name, attrs: 'data-f="client.name" list="clients" autocapitalize="words"' })}
+          ${field({ id: 'f-caddr', label: 'Alamat / tempat', opt: true, textarea: true, value: d.client.address, attrs: 'data-f="client.address" rows="2"' })}
+          ${field({ id: 'f-cphone', label: 'Telepon / WhatsApp', opt: true, type: 'tel', value: d.client.phone, attrs: 'data-f="client.phone" inputmode="tel"', hint: 'Untuk tombol Kirim WA. Tidak tampil di surat.' })}
+        </div>
+      </section>
+      <section class="card"><h2>Detail surat</h2>
+        <div class="stack">
+          ${field({ id: 'f-issue', label: 'Tanggal surat', type: 'date', value: d.issueDate, attrs: 'data-f="issueDate"' })}
+          ${field({ id: 'f-number', label: 'Nomor surat', value: d.number, attrs: 'data-f="number"' })}
+          ${field({ id: 'f-subject', label: 'Perihal', value: d.subject, attrs: 'data-f="subject"' })}
+        </div>
+      </section>`;
+  }
+
+  /* Draf invoice dan draf surat penawaran disimpan terpisah. */
+  const saveDraftFns = { draftNew: null, draftOffer: null };
+  Object.keys(saveDraftFns).forEach((k) => {
+    saveDraftFns[k] = debounce(() => { if (S[k]) Store.set(k, clone(S[k])).catch(() => {}); }, 500);
+  });
   const previewSoon = debounce(() => { if (S.ed) mountPreview($('#pv'), S.ed.draft); }, 160);
 
   function afterEdit() {
     const tot = $('#ed-total');
     if (tot) tot.textContent = IV.rp(invTotal(S.ed.draft));
     previewSoon();
-    if (S.ed.isNew) { S.draftNew = S.ed.draft; saveDraftSoon(); }
+    if (S.ed.isNew) { const k = draftKey(S.ed.draft.kind); S[k] = S.ed.draft; saveDraftFns[k](); }
   }
 
   function editorInput(el) {
@@ -534,14 +642,22 @@
       if (k === 'name' || k === 'price') { const ei = $('#err-items'); if (ei) ei.textContent = ''; }
     } else if (el.dataset.f) {
       const k = el.dataset.f;
+      const autoNumber = k === 'issueDate' && isOffer(d) && e.isNew && d.number === offerNumberStr(d.issueDate);
       if (el.hasAttribute('data-money')) setPath(d, k, moneyInput(el));
       else setPath(d, k, el.value);
-      if (k === 'issueDate' && !e.dueTouched && d.issueDate) {
-        d.dueDate = IV.addDays(d.issueDate, S.settings.termDays);
+      if (autoNumber && d.issueDate) {
+        d.number = offerNumberStr(d.issueDate);
+        const no = $('#f-number');
+        if (no) no.value = d.number;
+      }
+      if (k === 'issueDate' && !isOffer(d) && !e.dueTouched && d.issueDate) {
+        d.dueDate = defaultDue(d.issueDate);
         const due = $('#f-due');
         if (due) due.value = d.dueDate;
       }
       if (k === 'dueDate') e.dueTouched = true;
+      const clr = $('#due-clear');
+      if (clr) clr.hidden = !d.dueDate;
       clearInvalid(el);
     } else if (el.name === 'status' || el.name === 'template') {
       d[el.name] = el.value;
@@ -555,10 +671,11 @@
     if (!d) return;
     const name = String(d.client.name || '').trim().toLowerCase();
     if (!name) return;
-    const prev = S.invoices.find((i) => i.id !== d.id && String((i.client && i.client.name) || '').trim().toLowerCase() === name);
+    const same = S.invoices.filter((i) => i.id !== d.id && String((i.client && i.client.name) || '').trim().toLowerCase() === name);
+    const prev = same.find((i) => isOffer(i) === isOffer(d)) || same[0];
     if (!prev) return;
     let changed = false;
-    ['phone', 'email', 'address'].forEach((k) => {
+    (isOffer(prev) === isOffer(d) ? ['phone', 'email', 'address'] : ['phone', 'email']).forEach((k) => {
       if (!d.client[k] && prev.client[k]) {
         d.client[k] = prev.client[k];
         const el = document.querySelector(`[data-f="client.${k}"]`);
@@ -566,7 +683,7 @@
         changed = true;
       }
     });
-    if (changed) { toast('Kontak pelanggan diisi dari invoice sebelumnya'); S.ed.dirty = true; afterEdit(); }
+    if (changed) { toast('Kontak pelanggan diisi dari dokumen sebelumnya'); S.ed.dirty = true; afterEdit(); }
   }
 
   function renderItems(focusId) {
@@ -593,11 +710,11 @@
     const bad = [];
     const nonEmpty = (it) => String(it.name || '').trim() || Number(it.price) || String(it.note || '').trim();
 
-    if (!String(d.client.name || '').trim()) bad.push(['#f-cname', 'Isi nama pelanggan.']);
+    if (!String(d.client.name || '').trim()) bad.push(['#f-cname', isOffer(d) ? 'Isi nama penerima surat.' : 'Isi nama pelanggan.']);
     const num = String(d.number || '').trim();
-    if (!num) bad.push(['#f-number', 'Isi nomor invoice.']);
-    else if (S.invoices.some((i) => i.id !== d.id && String(i.number || '').trim().toLowerCase() === num.toLowerCase())) bad.push(['#f-number', 'Nomor ini sudah dipakai invoice lain.']);
-    if (!d.issueDate) bad.push(['#f-issue', 'Pilih tanggal terbit.']);
+    if (!num) bad.push(['#f-number', isOffer(d) ? 'Isi nomor surat.' : 'Isi nomor invoice.']);
+    else if (S.invoices.some((i) => i.id !== d.id && String(i.number || '').trim().toLowerCase() === num.toLowerCase())) bad.push(['#f-number', 'Nomor ini sudah dipakai dokumen lain.']);
+    if (!d.issueDate) bad.push(['#f-issue', isOffer(d) ? 'Pilih tanggal surat.' : 'Pilih tanggal terbit.']);
     if (d.issueDate && d.dueDate && d.dueDate < d.issueDate) bad.push(['#f-due', 'Tanggal pembayaran tidak boleh sebelum tanggal terbit.']);
 
     const filled = d.items.filter(nonEmpty);
@@ -628,35 +745,40 @@
     if (d.status === 'paid') d.paidAt = d.paidAt || IV.today(); else d.paidAt = null;
     if (e.isNew) {
       d.createdAt = now;
-      const n = numberValue(d.number);
-      if (n != null && n >= (Number(S.settings.nextNumber) || 1)) { S.settings.nextNumber = n + 1; await Store.set('settings', S.settings).catch(() => {}); }
+      if (bumpNumber(d)) await Store.set('settings', S.settings).catch(() => {});
     }
     try { await Store.putInvoice(clone(d)); }
-    catch (err) { toast('Invoice gagal disimpan. Coba lagi.'); return; }
+    catch (err) { toast(docName(d) + ' gagal disimpan. Coba lagi.'); return; }
     const idx = S.invoices.findIndex((i) => i.id === d.id);
     if (idx >= 0) S.invoices[idx] = clone(d); else S.invoices.push(clone(d));
     sortInvoices();
     if (e.isNew) {
-      S.draftNew = null;
-      Store.del('draftNew').catch(() => {});
+      S[draftKey(d.kind)] = null;
+      Store.del(draftKey(d.kind)).catch(() => {});
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (x) { /* abaikan */ }
     }
     e.dirty = false;
     S.ed = null;
     go('#/invoice/' + d.id);
-    toast('Invoice disimpan');
+    toast(docName(d) + ' disimpan');
   }
 
   /* ---------------- Layar: Detail ---------------- */
   function viewDetail(inv) {
     const wa = waNumber(inv.client && inv.client.phone);
     const s = S.settings;
-    const msg = [
+    const offer = isOffer(inv);
+    const msg = (offer ? [
+      `Yth. ${(inv.client && inv.client.name) || 'Bapak/Ibu'},`,
+      `Bersama ini kami kirimkan surat penawaran harga nomor ${inv.number} tanggal ${IV.tgl(inv.issueDate)} dengan total ${IV.rp(invTotal(inv))}.`,
+      'File PDF kami kirimkan bersama pesan ini. Terima kasih.',
+      s.offerName || ''
+    ] : [
       `Halo Kak ${(inv.client && inv.client.name) || ''}, terima kasih sudah memesan di ${[s.businessName, s.location].filter(Boolean).join(' ')}.`,
-      `Berikut tagihan ${inv.number} sebesar ${IV.rp(invTotal(inv))}, tanggal pembayaran ${IV.tgl(inv.dueDate)}.`,
+      `Berikut tagihan ${inv.number} sebesar ${IV.rp(invTotal(inv))}${inv.dueDate ? ', tanggal pembayaran ' + IV.tgl(inv.dueDate) : ''}.`,
       (s.bankName || s.bankAccount) ? `Pembayaran dapat ditransfer ke ${[s.bankName, s.bankAccount].filter(Boolean).join(' ')}${s.bankHolder ? ' a.n. ' + s.bankHolder : ''}.` : '',
       'File invoice PDF kami kirimkan bersama pesan ini.'
-    ].filter(Boolean).join('\n');
+    ]).filter(Boolean).join('\n');
     const waLink = wa ? `https://wa.me/${wa}?text=${encodeURIComponent(msg)}` : '';
     return `<div class="dt-wrap">
   <div class="dt-head">
@@ -664,15 +786,15 @@
     <h1 class="page-title">${esc(inv.number)}</h1>${statusPill(inv)}
   </div>
   <div class="dt-meta"><span class="cn">${esc((inv.client && inv.client.name) || '')}</span>
-    <span><span class="tnum">${IV.rp(invTotal(inv))}</span> · Tanggal pembayaran ${IV.tgl(inv.dueDate)}</span></div>
+    <span><span class="tnum">${IV.rp(invTotal(inv))}</span> · ${offer ? 'Tanggal surat ' + IV.tgl(inv.issueDate) : (inv.dueDate ? 'Tanggal pembayaran ' + IV.tgl(inv.dueDate) : 'Tanggal terbit ' + IV.tgl(inv.issueDate))}</span></div>
   <div class="dt-actions">${detailActions(waLink)}</div>
-  <div class="dt-more">
+  <div class="dt-more${offer ? ' three' : ''}">
     <a class="btn small" href="#/edit/${esc(inv.id)}">${icon('edit', 18)}Edit</a>
-    <button type="button" class="btn small" data-act="toggle-paid">${inv.status === 'paid' ? icon('undo', 18) + 'Tandai belum lunas' : icon('check', 18) + 'Tandai lunas'}</button>
+    ${offer ? '' : `<button type="button" class="btn small" data-act="toggle-paid">${inv.status === 'paid' ? icon('undo', 18) + 'Tandai belum lunas' : icon('check', 18) + 'Tandai lunas'}</button>`}
     <button type="button" class="btn small" data-act="duplicate">${icon('copy', 18)}Duplikat</button>
     <button type="button" class="btn small danger" data-act="delete">${icon('trash', 18)}Hapus</button>
   </div>
-  <div class="pv-frame" id="pv" role="img" aria-label="Pratinjau invoice ${esc(inv.number)}"></div>
+  <div class="pv-frame" id="pv" role="img" aria-label="Pratinjau ${esc(docName(inv).toLowerCase())} ${esc(inv.number)}"></div>
 </div>`;
   }
 
@@ -779,7 +901,7 @@
         pdf.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pageW, h * pageW / canvas.width);
       }
     }
-    pdf.setProperties({ title: 'Invoice ' + inv.number, author: S.settings.businessName || '', creator: 'Invoice W Bouquet' });
+    pdf.setProperties({ title: docName(inv) + ' ' + inv.number, author: S.settings.businessName || '', creator: 'Invoice W Bouquet' });
     return pdf.output('blob');
   }
   function withTimeout(p, ms, msg) {
@@ -814,7 +936,7 @@
     catch (err) { setBusy(btn, false); pdfFail(err); return; }
     setBusy(btn, false);
     const file = new File([blob], pdfName(inv), { type: 'application/pdf' });
-    const share = () => navigator.share({ files: [file], title: 'Invoice ' + inv.number });
+    const share = () => navigator.share({ files: [file], title: docName(inv) + ' ' + inv.number });
     try { await share(); }
     catch (err) {
       if (err && err.name === 'AbortError') return;
@@ -852,6 +974,7 @@
     const sw = ('serviceWorker' in navigator) ? (navigator.serviceWorker.controller ? 'aktif' : 'belum aktif') : 'tidak didukung';
     return [
       ['Versi aplikasi', APP_VERSION],
+      ['Pengembang', 'Berdy Wandara'],
       ['Perangkat', isIOS ? 'iPhone / iPad (iOS)' : (isAndroid ? 'Android' : 'Lainnya')],
       ['Mode', isStandalone() ? 'Aplikasi terpasang' : (inAppBrowser ? 'Browser di dalam aplikasi lain' : 'Browser')],
       ['Mode offline', sw],
@@ -881,7 +1004,7 @@
     return `<div class="page-head"><h1 class="page-title">Pengaturan</h1><span class="spacer"></span><span class="saved-note" id="saved-note" aria-live="polite"></span></div>
 <div id="install-slot">${installCard('settings')}</div>
 <div class="set-grid">
-  <section class="card"><h2>Profil usaha</h2><p class="hint">Tampil di setiap invoice. Perubahan tersimpan otomatis.</p>
+  <section class="card"><h2>Profil usaha</h2><p class="hint">Tampil di setiap invoice. Logo, telepon, dan nama penanda tangan juga dipakai di surat penawaran. Perubahan tersimpan otomatis.</p>
     <div class="stack">
       <div class="logo-edit"><img id="logo-prev" src="${esc(logoSrc())}" alt="Logo usaha">
         <div class="le-actions">
@@ -906,7 +1029,7 @@
     <div class="stack">
       <div class="row pair">${sf('prefix', 'Awalan nomor')}${sf('nextNumber', 'Nomor berikutnya', { attrs: 'data-s="nextNumber" inputmode="numeric"' })}</div>
       <small id="next-hint">Invoice berikutnya: <b>${esc(nextNumberStr())}</b></small>
-      ${sf('termDays', 'Jarak tanggal pembayaran (hari)', { attrs: 'data-s="termDays" inputmode="numeric"', hint: 'Tanggal pembayaran diisi otomatis sekian hari setelah tanggal terbit. Isi 0 jika dibayar di hari yang sama.' })}
+      ${sf('termDays', 'Jarak tanggal pembayaran (hari)', { attrs: 'data-s="termDays" inputmode="numeric"', hint: 'Tanggal pembayaran diisi otomatis sekian hari setelah tanggal terbit. Isi 0 jika dibayar di hari yang sama, atau kosongkan agar tidak diisi otomatis.' })}
       <div class="field"><span class="lbl" id="lbl-stpl">Desain bawaan</span>
         <div class="tpl-pick" role="radiogroup" aria-labelledby="lbl-stpl">${radioTpl('serif', 'Serif Elegan', 'Klasik, huruf berkait')}${radioTpl('sans', 'Sans Modern', 'Bersih, kolom samping')}</div></div>
       <div class="field"><span class="lbl" id="lbl-acc">Warna utama</span><div class="swatches" role="radiogroup" aria-labelledby="lbl-acc">${sw('s-accent', 'accent', ACCENTS)}</div></div>
@@ -915,7 +1038,17 @@
       ${sf('thanks', 'Ucapan penutup')}
     </div></section>
 
-  <section class="card"><h2>Data &amp; cadangan</h2><p class="hint">Semua invoice tersimpan di perangkat ini saja. Simpan cadangan secara berkala, lalu kirim filenya ke Google Drive atau WhatsApp agar aman.</p>
+  <section class="card"><h2>Surat penawaran</h2><p class="hint">Kop dan nomor khusus surat penawaran.</p>
+    <div class="stack">
+      ${sf('offerName', 'Nama di kop surat')}
+      ${sf('offerAddress', 'Alamat di kop surat', { textarea: true, attrs: 'data-s="offerAddress" rows="2"' })}
+      ${sf('offerRole', 'Jabatan penanda tangan', { opt: true })}
+      ${sf('offerFormat', 'Pola nomor surat', { hint: '{no} = nomor urut, {bulan} = bulan romawi, {tahun} = tahun.' })}
+      ${sf('offerNext', 'Nomor urut berikutnya', { attrs: 'data-s="offerNext" inputmode="numeric"' })}
+      <small id="offer-hint">Surat berikutnya: <b>${esc(offerNumberStr(IV.today()))}</b></small>
+    </div></section>
+
+  <section class="card"><h2>Data &amp; cadangan</h2><p class="hint">Semua invoice dan surat penawaran tersimpan di perangkat ini saja. Simpan cadangan secara berkala, lalu kirim filenya ke Google Drive atau WhatsApp agar aman.</p>
     <div class="stack">
       <div class="btn-row">
         <button type="button" class="btn soft" data-act="backup">${icon('download')}Simpan cadangan</button>
@@ -950,13 +1083,14 @@
   function settingsInput(el) {
     const k = el.dataset.s;
     let v = el.value;
-    if (k === 'nextNumber' || k === 'termDays') {
+    if (k === 'nextNumber' || k === 'offerNext' || k === 'termDays') {
       const digits = v.replace(/\D/g, '').slice(0, 6);
       el.value = digits;
-      v = k === 'nextNumber' ? Math.max(1, Number(digits) || 1) : (Number(digits) || 0);
+      v = k !== 'termDays' ? Math.max(1, Number(digits) || 1) : (digits === '' ? '' : Number(digits));
     }
     S.settings[k] = v;
     if (k === 'prefix' || k === 'nextNumber') { const h = $('#next-hint'); if (h) h.innerHTML = `Invoice berikutnya: <b>${esc(nextNumberStr())}</b>`; }
+    if (k === 'offerFormat' || k === 'offerNext') { const h = $('#offer-hint'); if (h) h.innerHTML = `Surat berikutnya: <b>${esc(offerNumberStr(IV.today()))}</b>`; }
     if (k === 'businessName') updateBrand();
     saveSettingsSoon();
   }
@@ -1005,20 +1139,19 @@
     if (!data || data.app !== 'invoice-wbouquet' || !Array.isArray(data.invoices)) { toast('Ini bukan file cadangan Invoice W Bouquet.'); return; }
     const ok = await modal({
       title: 'Pulihkan dari cadangan?',
-      body: `Data usaha akan diganti dengan isi file, dan ${data.invoices.length} invoice dari file digabung dengan invoice di perangkat ini.`,
+      body: `Data usaha akan diganti dengan isi file, dan ${data.invoices.length} dokumen dari file digabung dengan dokumen di perangkat ini.`,
       actions: [{ label: 'Batal', value: false }, { label: 'Pulihkan', value: true, kind: 'primary' }]
     });
     if (!ok) return;
-    S.settings = Object.assign(clone(DEFAULTS), data.settings || {});
+    S.settings = loadSettings(data.settings);
     let count = 0;
     for (const inv of data.invoices) { if (inv && inv.id) { await Store.putInvoice(inv); count++; } }
     S.invoices = (await Store.allInvoices()) || [];
     sortInvoices();
-    const maxN = S.invoices.reduce((m, i) => { const n = numberValue(i.number); return n != null && n > m ? n : m; }, 0);
-    if (maxN >= S.settings.nextNumber) S.settings.nextNumber = maxN + 1;
+    S.invoices.forEach(bumpNumber);
     await Store.set('settings', S.settings);
     S.settingsRev++;
-    toast(`${count} invoice dipulihkan`);
+    toast(`${count} dokumen dipulihkan`);
     render();
   }
 
@@ -1026,7 +1159,7 @@
   function parseRoute(h) {
     const p = String(h || '').replace(/^#\/?/, '').split('/').filter(Boolean);
     if (!p.length) return { name: 'list' };
-    if (p[0] === 'baru') return { name: 'new' };
+    if (p[0] === 'baru') return { name: 'new', kind: p[1] === 'penawaran' ? 'offer' : 'invoice' };
     if (p[0] === 'edit' && p[1]) return { name: 'edit', id: decodeURIComponent(p[1]) };
     if (p[0] === 'invoice' && p[1]) return { name: 'detail', id: decodeURIComponent(p[1]) };
     if (p[0] === 'pengaturan') return { name: 'settings' };
@@ -1035,7 +1168,7 @@
   function routeTo() {
     const r = parseRoute(location.hash);
     if (r.name === 'new') {
-      if (!S.ed || !S.ed.isNew) prepareNew();
+      if (!S.ed || !S.ed.isNew || isOffer(S.ed.draft) !== (r.kind === 'offer')) prepareNew(r.kind);
     } else if (r.name === 'edit') {
       const inv = byId(r.id);
       if (!inv) { location.replace('#/'); return; }
@@ -1078,7 +1211,7 @@
     guardOpen = true;
     const v = await modal({
       title: 'Perubahan belum disimpan',
-      body: 'Simpan perubahan pada invoice ini sebelum keluar?',
+      body: 'Simpan perubahan pada dokumen ini sebelum keluar?',
       actions: [{ label: 'Tetap di sini', value: 'stay' }, { label: 'Buang', value: 'discard', kind: 'danger' }, { label: 'Simpan', value: 'save', kind: 'primary' }]
     });
     guardOpen = false;
@@ -1136,8 +1269,15 @@
         $('#list-body').innerHTML = listBody();
         break;
       case 'pane': setPane(a.dataset.v); break;
+      case 'clear-due': {
+        const due = $('#f-due');
+        due.value = '';
+        editorInput(due);
+        due.focus();
+        break;
+      }
       case 'add-item': {
-        const it = newItem();
+        const it = newItem(S.ed.draft.kind);
         S.ed.draft.items.push(it);
         renderItems(it.id);
         S.ed.dirty = true; afterEdit();
@@ -1145,18 +1285,20 @@
       }
       case 'del-item': {
         const d = S.ed.draft;
-        if (d.items.length <= 1) d.items = [newItem()];
+        if (d.items.length <= 1) d.items = [newItem(d.kind)];
         else d.items = d.items.filter((x) => x.id !== a.dataset.id);
         renderItems();
         S.ed.dirty = true; afterEdit();
         break;
       }
-      case 'new-fresh':
-        S.draftNew = null;
-        Store.del('draftNew').catch(() => {});
-        S.ed = { draft: newDraft(), isNew: true, dirty: false, pane: 'form', dueTouched: false, restored: false };
+      case 'new-fresh': {
+        const kind = S.route.kind;
+        S[draftKey(kind)] = null;
+        Store.del(draftKey(kind)).catch(() => {});
+        S.ed = { draft: newDraft(kind), isNew: true, dirty: false, pane: 'form', dueTouched: false, restored: false };
         render();
         break;
+      }
       case 'save': await saveInvoice(); break;
       case 'share-pdf': await onSharePdf(a); break;
       case 'download-pdf': await onDownloadPdf(a); break;
@@ -1174,28 +1316,30 @@
       case 'duplicate': {
         const inv = byId(r.id);
         if (!inv) break;
-        const d = newDraft();
+        const d = newDraft(inv.kind);
+        if (!inv.dueDate) d.dueDate = isOffer(inv) ? null : '';
+        if (isOffer(inv)) Object.assign(d, { subject: inv.subject, opening: inv.opening, closing: inv.closing });
         Object.assign(d, {
           template: inv.template, client: clone(inv.client),
           items: inv.items.map((it) => Object.assign(clone(it), { id: uid() })),
           discount: inv.discount || 0, shipping: inv.shipping || 0, notes: inv.notes || ''
         });
-        S.draftNew = d;
-        Store.set('draftNew', clone(d)).catch(() => {});
-        prepareNew(d);
-        go('#/baru');
+        S[draftKey(d.kind)] = d;
+        Store.set(draftKey(d.kind), clone(d)).catch(() => {});
+        prepareNew(d.kind, d);
+        go(newHash(d.kind));
         toast('Salinan dibuat. Periksa lalu simpan.');
         break;
       }
       case 'delete': {
         const inv = byId(r.id);
         if (!inv) break;
-        const ok = await modal({ title: `Hapus ${inv.number}?`, body: 'Invoice ini akan dihapus dari perangkat dan tidak bisa dikembalikan, kecuali dari file cadangan.', actions: [{ label: 'Batal', value: false }, { label: 'Hapus', value: true, kind: 'danger' }] });
+        const ok = await modal({ title: `Hapus ${inv.number}?`, body: docName(inv) + ' ini akan dihapus dari perangkat dan tidak bisa dikembalikan, kecuali dari file cadangan.', actions: [{ label: 'Batal', value: false }, { label: 'Hapus', value: true, kind: 'danger' }] });
         if (!ok) break;
         await Store.delInvoice(inv.id).catch(() => {});
         S.invoices = S.invoices.filter((i) => i.id !== inv.id);
         go('#/');
-        toast('Invoice dihapus');
+        toast(docName(inv) + ' dihapus');
         break;
       }
       case 'logo-reset':
@@ -1215,12 +1359,13 @@
         break;
       }
       case 'wipe': {
-        const ok = await modal({ title: 'Hapus semua data?', body: 'Semua invoice dan pengaturan di perangkat ini akan dihapus. Simpan cadangan dulu jika masih dibutuhkan.', actions: [{ label: 'Batal', value: false }, { label: 'Hapus semua', value: true, kind: 'danger' }] });
+        const ok = await modal({ title: 'Hapus semua data?', body: 'Semua invoice, surat penawaran, dan pengaturan di perangkat ini akan dihapus. Simpan cadangan dulu jika masih dibutuhkan.', actions: [{ label: 'Batal', value: false }, { label: 'Hapus semua', value: true, kind: 'danger' }] });
         if (!ok) break;
         await Store.clearAll().catch(() => {});
         S.settings = clone(DEFAULTS);
         S.invoices = [];
         S.draftNew = null;
+        S.draftOffer = null;
         S.settingsRev++;
         await Store.set('settings', S.settings).catch(() => {});
         toast('Semua data dihapus');
@@ -1250,7 +1395,7 @@
         break;
       }
       case 'update-reload':
-        if (S.ed && S.ed.dirty && !S.ed.isNew) { toast('Simpan invoice yang sedang diedit dulu.'); break; }
+        if (S.ed && S.ed.dirty && !S.ed.isNew) { toast('Simpan dokumen yang sedang diedit dulu.'); break; }
         S.updateRequested = true;
         if (S.swWaiting) S.swWaiting.postMessage('skipWaiting'); else location.reload();
         break;
@@ -1305,11 +1450,12 @@
     await Store.init();
     let saved = null;
     try { saved = await Store.get('settings'); } catch (e) { saved = null; }
-    S.settings = Object.assign(clone(DEFAULTS), saved || {});
-    if (!saved) Store.set('settings', S.settings).catch(() => {});
+    S.settings = loadSettings(saved);
+    if (!saved || saved.signer !== S.settings.signer) Store.set('settings', S.settings).catch(() => {});
     try { S.invoices = (await Store.allInvoices()) || []; } catch (e) { S.invoices = []; }
     sortInvoices();
     try { S.draftNew = (await Store.get('draftNew')) || null; } catch (e) { S.draftNew = null; }
+    try { S.draftOffer = (await Store.get('draftOffer')) || null; } catch (e) { S.draftOffer = null; }
     routeTo();
     registerSW();
   }
